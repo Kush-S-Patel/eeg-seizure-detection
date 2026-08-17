@@ -48,5 +48,8 @@ Scalp EEG, weak point markers, and sparse preictal sampling did not yield a usab
 ### How do CHB-MIT and Siena labels differ from Neurotech?
 Neurotech uses technician point markers expanded with a ±30 s radius. CHB-MIT and Siena publish seizure start/end times, so windows are labeled by overlap with those intervals. CHB-MIT is already bipolar; channel names are mapped onto the same 18-channel montage. Adapters live in `src/seizure_detector/external/`; see the README cross-dataset section.
 
+### Why per-patient metrics instead of a single val/test split?
+Zero-shot evaluation does not train on CHB/Siena, so a train/val/test split does not prevent leakage — it only discards patients. Siena has 14 subjects; a 2-patient "test" set was essentially one person (PN00) at 31% prevalence. Headline numbers are therefore per-patient median [IQR] over all subjects, with N evaluable reported (patients with no positive windows cannot enter PR-AUC).
+
 ### What are reasonable next steps?
 Expert-adjudicated intervals on a subset; denser preictal windows; patient-specific calibration; FA-budgeted operating points; TUH under the same metric suite.

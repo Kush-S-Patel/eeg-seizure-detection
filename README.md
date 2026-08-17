@@ -35,7 +35,7 @@ Access is credentialed under the BDSP DUA. Official project page / DOI are on [B
 - Metrics chosen for clinical relevance: PR-AUC, PRG-AUC, precision@recall, event FA/24h
 - Honest null: preictal forecasting stayed near chance (failure analysis below)
 - Classical baselines included: bandpower logistic regression and EEGNet CNN
-- Cross-dataset adapters for PhysioNet **CHB-MIT** and **Siena** (interval labels, zero-shot eval)
+- Cross-dataset zero-shot on CHB-MIT / Siena: ranking mostly holds, PR-AUC drops (CHB pooled 0.106 vs 0.460 in-domain)
 
 ### Headline test numbers (held-out patients)
 
@@ -89,24 +89,43 @@ Full-scale path used rolling EC2 download → cache → delete raw EDF; cache ar
 
 ## Cross-dataset evaluation (CHB-MIT, Siena)
 
-Neurotech labels are technician **point markers**. CHB-MIT and Siena provide **onset/offset intervals**, so the same 10 s windows are labeled by overlap with annotated seizures (default: ≥25% overlap → positive; ≥5 min away → negative; peri-ictal band dropped).
+Zero-shot: frozen Neurotech `conformer_ft` (the 0.460 in-domain stack, 15 s max-smooth) scored on **all** PhysioNet patients. No training or fine-tuning on CHB/Siena. External labels are true onset/offset intervals, not ±30 s marker proximity.
 
-CHB-MIT EDFs are already bipolar; the preprocessor maps those channels onto the same 18-channel 10–20 montage used for Neurotech (including T7/T8 → T3/T4 aliases).
+Because this is frozen inference, a train/val/test split does not protect against leakage — it only throws away patients. Headline numbers are **per-patient distributions** over the full corpora; pooled window PR-AUC is secondary (it is dominated by a few high-prevalence subjects).
 
-PhysioNet files are **not** in this repo. Download them yourself, then:
+| Corpus | N (evaluable PR) | Pooled PR-AUC | Per-patient PR-AUC median [IQR] | Pooled ROC-AUC | Per-patient ROC median [IQR] |
+|---|---:|---:|---:|---:|---:|
+| Neurotech (in-domain test) | held-out | **0.460** | — | **0.859** | — |
+| CHB-MIT (zero-shot, all) | 23 / 23 | **0.106** | **0.205** [0.056–0.443] | 0.783 | **0.900** [0.761–0.935] |
+| Siena (zero-shot, all) | 12 / 14 | 0.428 | **0.550** [0.334–0.766] | 0.770 | **0.886** [0.832–0.964] |
+
+CHB-MIT is the primary transfer result (larger N, ~1.8% prevalence, coherent drop from 0.460 → 0.106 pooled PR). Ranking mostly survives (median ROC ~0.90); precision-recall collapses at low prevalence. Siena is supplementary: 2/14 patients have zero positives (excluded from PR/ROC), and per-patient PR spans 0.15–0.92.
+
+Example spread (same checkpoint):
+
+| Subject | Prevalence | PR-AUC | ROC-AUC |
+|---|---:|---:|---:|
+| chb11 | 2.3% | 0.751 | 0.983 |
+| chb09 | 1.5% | 0.742 | 0.953 |
+| chb01 | 0.9% | 0.014 | 0.704 |
+| chb16 | 0.7% | 0.010 | 0.649 |
+| PN17 | 7.6% | 0.922 | 0.960 |
+| PN12 | 9.6% | 0.876 | 0.981 |
+| PN00 | 31.2% | 0.482 | 0.599 |
+| PN06 | 1.8% | 0.149 | 0.873 |
+
+Full tables: [`docs/showcase/metrics/zeroshot_chb_per_patient.csv`](docs/showcase/metrics/zeroshot_chb_per_patient.csv), [`zeroshot_siena_per_patient.csv`](docs/showcase/metrics/zeroshot_siena_per_patient.csv).
+
+CHB-MIT EDFs are already bipolar; the preprocessor maps those channels onto the same 18-channel 10–20 montage (including T7/T8 → T3/T4 aliases). PhysioNet files are **not** in this repo.
 
 ```powershell
-# Window manifests (patient-level splits, no leakage)
 seizure-detector prepare-external --dataset chb-mit --root path\to\chbmit
-seizure-detector prepare-external --dataset siena --root path\to\siena
-
-# Preprocess once, then zero-shot score a Neurotech checkpoint
 seizure-detector cache --windows data/artifacts/chb_mit/windows.parquet --cache-dir data/artifacts/chb_mit/window_cache
 python scripts/zeroshot_per_patient_eval.py outputs/conformer_ft/best.pt `
   --windows data/artifacts/chb_mit/windows.parquet `
   --cache-dir data/artifacts/chb_mit/window_cache `
   --splits data/artifacts/chb_mit/splits.parquet `
-  --output outputs/zeroshot_chb
+  --output outputs/zeroshot_chb_full
 ```
 
 Same pattern for Siena (`--dataset siena`, `data/artifacts/siena/...`). Raw EDFs and caches stay gitignored.

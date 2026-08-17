@@ -1,0 +1,18 @@
+{
+  "protocol": "zero-shot: Neurotech conformer_ft/best.pt, 15s max-smooth, TTA flip, all CHB-MIT patients",
+  "n_patients_total": 23,
+  "n_patients_evaluable_pr": 23,
+  "n_patients_zero_positives": 0,
+  "prevalence": 0.0181,
+  "pooled": {
+    "pr_auc": 0.1064,
+    "roc_auc": 0.7826,
+    "pr_lift": 5.88
+  },
+  "per_patient": {
+    "pr_auc_median": 0.2045,
+    "pr_auc_iqr": [0.0565, 0.4432],
+    "roc_auc_median": 0.8996,
+    "roc_auc_iqr": [0.7611, 0.9347]
+  }
+}

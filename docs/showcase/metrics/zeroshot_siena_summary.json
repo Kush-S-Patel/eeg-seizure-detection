@@ -1,0 +1,19 @@
+{
+  "protocol": "zero-shot: Neurotech conformer_ft/best.pt, 15s max-smooth, TTA flip, all Siena patients",
+  "n_patients_total": 14,
+  "n_patients_evaluable_pr": 12,
+  "n_patients_zero_positives": 2,
+  "prevalence": 0.0924,
+  "pooled": {
+    "pr_auc": 0.4279,
+    "roc_auc": 0.7700,
+    "pr_lift": 4.63
+  },
+  "per_patient": {
+    "pr_auc_median": 0.5499,
+    "pr_auc_iqr": [0.3345, 0.7657],
+    "roc_auc_median": 0.8858,
+    "roc_auc_iqr": [0.8318, 0.9644]
+  },
+  "note": "PN01 and PN11 have zero positive windows and are excluded from PR/ROC."
+}
