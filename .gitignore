@@ -10,6 +10,10 @@ data/artifacts/
 data/files.txt
 data/s3-*.log
 
+# PhysioNet downloads (CHB-MIT / Siena) — never commit
+src/DESTINATION/
+src/DESTINATION1/
+
 # Large training artifacts — keep docs/showcase/ committed instead
 outputs/
 

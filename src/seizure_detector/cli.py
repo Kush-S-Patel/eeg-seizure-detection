@@ -47,12 +47,52 @@ def _prepare(args) -> int:
 
 
 def _cache(args) -> int:
+    windows = load_windows(Path(args.windows)) if args.windows else load_windows()
     build_window_cache(
-        load_windows(),
+        windows,
         SignalConfig(sample_rate=args.sample_rate),
         Path(args.cache_dir),
         force=args.force,
     )
+    return 0
+
+
+def _prepare_external(args) -> int:
+    from .config import ARTIFACTS_DIR
+    from .external import build_chb_windows, build_siena_windows
+
+    config = WindowConfig(
+        window_seconds=args.window_seconds,
+        stride_seconds=args.stride_seconds,
+        positive_radius_seconds=args.positive_radius,
+        negative_guard_seconds=args.negative_guard,
+        max_negative_windows_per_recording=args.max_negatives,
+        seed=args.seed,
+    )
+    root = Path(args.root)
+    dataset = args.dataset.lower()
+    if dataset in {"chb", "chb-mit", "chbmit"}:
+        out = Path(args.output) if args.output else ARTIFACTS_DIR / "chb_mit" / "windows.parquet"
+        build_chb_windows(
+            root,
+            cfg=config,
+            overlap_frac=args.overlap_frac,
+            seed=args.seed,
+            max_records=args.max_records,
+            output_path=out,
+        )
+    elif dataset == "siena":
+        out = Path(args.output) if args.output else ARTIFACTS_DIR / "siena" / "windows.parquet"
+        build_siena_windows(
+            root,
+            cfg=config,
+            overlap_frac=args.overlap_frac,
+            seed=args.seed,
+            max_records=args.max_records,
+            output_path=out,
+        )
+    else:
+        raise SystemExit(f"Unknown external dataset {args.dataset!r}; use chb-mit or siena")
     return 0
 
 
@@ -132,6 +172,7 @@ def _evaluate(args) -> int:
     from .engine import evaluate_ensemble
 
     windows = load_windows(Path(args.windows)) if args.windows else load_windows()
+    cache_dir = Path(args.cache_dir) if args.cache_dir else WINDOW_CACHE_DIR
     if args.ensemble:
         checkpoints = [Path(args.checkpoint), *[Path(p) for p in args.ensemble]]
         weights = None
@@ -150,6 +191,7 @@ def _evaluate(args) -> int:
             smooth_seconds=args.smooth_seconds,
             smooth_mode=args.smooth_mode,
             tta_flip=not args.no_tta,
+            cache_dir=cache_dir,
         )
     else:
         metrics = evaluate_checkpoint(
@@ -160,6 +202,7 @@ def _evaluate(args) -> int:
             smooth_seconds=args.smooth_seconds,
             smooth_mode=args.smooth_mode,
             tta_flip=not args.no_tta,
+            cache_dir=cache_dir,
         )
     print(json.dumps(metrics, indent=2))
     return 0
@@ -168,12 +211,14 @@ def _evaluate(args) -> int:
 def _predict(args) -> int:
     windows = load_windows(Path(args.windows)) if args.windows else load_windows()
     table = windows[windows["split"] == args.split].reset_index(drop=True)
+    cache_dir = Path(args.cache_dir) if args.cache_dir else WINDOW_CACHE_DIR
     predictions = predict_windows(
         Path(args.checkpoint),
         table,
         smooth_seconds=args.smooth_seconds,
         smooth_mode=args.smooth_mode,
         tta_flip=not args.no_tta,
+        cache_dir=cache_dir,
     )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -200,6 +245,37 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--max-records", type=int)
     prepare.add_argument("--seed", type=int, default=1337)
     prepare.set_defaults(func=_prepare)
+
+    external = sub.add_parser(
+        "prepare-external",
+        help="Build window manifests for CHB-MIT or Siena (interval labels)",
+    )
+    external.add_argument(
+        "--dataset",
+        required=True,
+        choices=["chb-mit", "chb", "chbmit", "siena"],
+        help="External corpus name",
+    )
+    external.add_argument(
+        "--root",
+        required=True,
+        help="Local dataset root (e.g. src/DESTINATION for CHB-MIT)",
+    )
+    external.add_argument("--output", default=None, help="windows.parquet output path")
+    external.add_argument("--window-seconds", type=float, default=10)
+    external.add_argument("--stride-seconds", type=float, default=5)
+    external.add_argument("--positive-radius", type=float, default=30)
+    external.add_argument("--negative-guard", type=float, default=300)
+    external.add_argument("--max-negatives", type=int, default=200)
+    external.add_argument(
+        "--overlap-frac",
+        type=float,
+        default=0.25,
+        help="Min fraction of window overlapping a seizure to count as positive",
+    )
+    external.add_argument("--max-records", type=int)
+    external.add_argument("--seed", type=int, default=1337)
+    external.set_defaults(func=_prepare_external)
 
     forecast = sub.add_parser(
         "prepare-forecast",
@@ -242,6 +318,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cache.add_argument("--sample-rate", type=int, default=128)
     cache.add_argument("--cache-dir", default=str(WINDOW_CACHE_DIR))
+    cache.add_argument(
+        "--windows",
+        default=None,
+        help="Window parquet path (default: Neurotech windows.parquet)",
+    )
     cache.add_argument("--force", action="store_true", help="Rebuild even if cache looks valid")
     cache.set_defaults(func=_cache)
 
@@ -347,6 +428,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Window parquet path (default: detection windows)",
     )
     evaluate.add_argument(
+        "--cache-dir",
+        default=str(WINDOW_CACHE_DIR),
+        help="Window array cache directory matching --windows",
+    )
+    evaluate.add_argument(
         "--smooth-seconds",
         type=float,
         default=0.0,
@@ -382,6 +468,11 @@ def build_parser() -> argparse.ArgumentParser:
     predict.add_argument("--split", choices=["train", "val", "test"], default="test")
     predict.add_argument("--output", default=str(OUTPUT_DIR / "predictions.csv"))
     predict.add_argument("--windows", default=None)
+    predict.add_argument(
+        "--cache-dir",
+        default=str(WINDOW_CACHE_DIR),
+        help="Window array cache directory matching --windows",
+    )
     predict.add_argument(
         "--smooth-seconds",
         type=float,

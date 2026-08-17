@@ -518,6 +518,7 @@ def evaluate_checkpoint(
     smooth_mode: str = "softmax",
     tta_flip: bool = True,
     n_boot: int = 0,
+    cache_dir: Path = WINDOW_CACHE_DIR,
 ) -> dict[str, float]:
     table = windows[windows["split"] == split].reset_index(drop=True)
     if table.empty:
@@ -528,6 +529,7 @@ def evaluate_checkpoint(
         smooth_seconds=smooth_seconds,
         smooth_mode=smooth_mode,
         tta_flip=tta_flip,
+        cache_dir=cache_dir,
     )
     duration_hours = predictions["duration_seconds"].sum() / 3600
     metrics = binary_metrics(
@@ -561,6 +563,7 @@ def evaluate_ensemble(
     smooth_mode: str = "softmax",
     tta_flip: bool = True,
     n_boot: int = 0,
+    cache_dir: Path = WINDOW_CACHE_DIR,
 ) -> dict[str, float]:
     """Blend probabilities from multiple checkpoints (val-tuned weights recommended)."""
     table = windows[windows["split"] == split].reset_index(drop=True)
@@ -580,7 +583,7 @@ def evaluate_ensemble(
     meta = None
     for ckpt, weight in zip(checkpoints, weights):
         pred = predict_windows(
-            ckpt, table, smooth_seconds=0.0, tta_flip=tta_flip
+            ckpt, table, smooth_seconds=0.0, tta_flip=tta_flip, cache_dir=cache_dir
         )
         probs = pred["probability"].to_numpy(dtype=np.float64) * weight
         if blended is None:

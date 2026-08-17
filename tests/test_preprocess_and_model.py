@@ -9,6 +9,8 @@ from seizure_detector.preprocess import BIPOLAR_PAIRS, canonical_channel, robust
 def test_channel_normalization_and_montage():
     assert canonical_channel("EEG Fp1-REF") == "FP1"
     assert canonical_channel("T7") == "T3"
+    assert canonical_channel("F7-CS2") == "F7"
+    assert canonical_channel("FP1-AVG") == "FP1"
     assert len(BIPOLAR_PAIRS) == 18
 
 

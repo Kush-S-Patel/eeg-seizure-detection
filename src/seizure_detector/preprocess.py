@@ -25,6 +25,12 @@ ALIASES = {"T7": "T3", "T8": "T4", "P7": "T5", "P8": "T6"}
 
 def canonical_channel(name: str) -> str:
     value = name.upper().replace("EEG", "").replace("REF", "")
+    # Common-reference bipolar labels like F7-CS2 / FP1-AVG → electrode stem.
+    if "-" in value:
+        left, right = value.split("-", 1)
+        right_clean = re.sub(r"[^A-Z0-9]", "", right)
+        if right_clean in {"CS2", "AVG", "A1", "A2", "M1", "M2", "AR", "LE"}:
+            value = left
     value = re.sub(r"[^A-Z0-9]", "", value)
     return ALIASES.get(value, value)
 
@@ -67,7 +73,12 @@ def _parse_edf_start(data: bytes) -> pd.Timestamp:
 
 def recording_info_from_bids(edf_path: Path) -> dict | None:
     """Use tiny BIDS sidecars for EDF+C recordings (common in this dataset)."""
-    json_path = Path(str(edf_path).replace("_eeg.edf", "_eeg.json"))
+    edf_path = Path(edf_path)
+    # Only rewrite true BIDS EEG names; never fall back to the .edf itself.
+    name = edf_path.name
+    if not name.endswith("_eeg.edf"):
+        return None
+    json_path = edf_path.with_name(name[: -len("_eeg.edf")] + "_eeg.json")
     if not json_path.is_file():
         return None
     import json
@@ -165,6 +176,49 @@ def resolve_montage_channels(ch_names: list[str]) -> tuple[dict[str, int], list[
     return channel_index, present
 
 
+def _normalize_bipolar_label(name: str) -> str | None:
+    """Turn 'EEG FP1-F7' / 'F7-T7' / 'T8-P8-0' into montage keys with aliases."""
+    value = name.upper().replace("EEG", "").strip()
+    value = re.sub(r"\s+", "", value)
+    # MNE appends -0/-1 when duplicate bipolar names appear in an EDF.
+    value = re.sub(r"-\d+$", "", value)
+    if "-" not in value:
+        return None
+    left_raw, right_raw = value.split("-", 1)
+    left = re.sub(r"[^A-Z0-9]", "", left_raw)
+    right = re.sub(r"[^A-Z0-9]", "", right_raw)
+    left = ALIASES.get(left, left)
+    right = ALIASES.get(right, right)
+    if not left or not right:
+        return None
+    return f"{left}-{right}"
+
+
+def resolve_prebipolar_channels(ch_names: list[str]) -> tuple[list[int | None], np.ndarray]:
+    """Map already-bipolar EDF channels (CHB-MIT style) onto MONTAGE_NAMES order."""
+    index: dict[str, int] = {}
+    for idx, name in enumerate(ch_names):
+        key = _normalize_bipolar_label(name)
+        if key and key not in index:
+            index[key] = idx
+    picks: list[int | None] = []
+    mask: list[float] = []
+    for pair in MONTAGE_NAMES:
+        if pair in index:
+            picks.append(index[pair])
+            mask.append(1.0)
+        else:
+            picks.append(None)
+            mask.append(0.0)
+    return picks, np.asarray(mask, dtype=np.float32)
+
+
+def edf_looks_prebipolar(ch_names: list[str]) -> bool:
+    """Heuristic: many channels already look like bipolar pairs (e.g. FP1-F7)."""
+    hits = sum(1 for name in ch_names if _normalize_bipolar_label(name) in MONTAGE_NAMES)
+    return hits >= 12
+
+
 def build_bipolar_montage(
     by_name: dict[str, np.ndarray], expected_len: int
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -213,6 +267,8 @@ def extract_window(
     start_seconds: float,
     duration_seconds: float,
     config: SignalConfig = SignalConfig(),
+    *,
+    montage_mode: str | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return [18, samples] bipolar data and a present-channel mask.
 
@@ -221,19 +277,43 @@ def extract_window(
     precomputed array cache in ``seizure_detector.cache`` instead of calling
     this per-sample, since redoing the filter+resample per window per epoch is
     the main reason training was slow.
+
+    ``montage_mode`` of ``"prebipolar"`` (or auto-detect) skips bipolar
+    subtraction for corpora like CHB-MIT that already store pairwise channels.
     """
     raw = open_raw(str(edf_path))
     source_rate = float(raw.info["sfreq"])
     start = max(0, int(round(start_seconds * source_rate)))
     stop = min(raw.n_times, start + int(round(duration_seconds * source_rate)))
-    channel_index, present = resolve_montage_channels(raw.ch_names)
-    picks = [channel_index[name] for name in present]
-    values = raw.get_data(picks=picks, start=start, stop=stop)
-    by_name = dict(zip(present, values, strict=True))
     expected = int(round(duration_seconds * source_rate))
+    mode = montage_mode or ("prebipolar" if edf_looks_prebipolar(list(raw.ch_names)) else "referential")
 
-    montage, mask = build_bipolar_montage(by_name, expected)
-    data = filter_and_resample(montage, source_rate, config)
+    if mode == "prebipolar":
+        pb_picks, mask = resolve_prebipolar_channels(list(raw.ch_names))
+        present_picks = [p for p in pb_picks if p is not None]
+        if not present_picks:
+            zeros = np.zeros((len(MONTAGE_NAMES), expected), dtype=np.float64)
+            data = filter_and_resample(zeros, source_rate, config)
+        else:
+            values = raw.get_data(picks=present_picks, start=start, stop=stop)
+            montage = np.zeros((len(MONTAGE_NAMES), expected), dtype=np.float64)
+            filled = 0
+            for i, m in enumerate(mask):
+                if m > 0:
+                    sig = values[filled]
+                    if len(sig) < expected:
+                        sig = np.pad(sig, (0, expected - len(sig)))
+                    montage[i] = sig[:expected]
+                    filled += 1
+            data = filter_and_resample(montage, source_rate, config)
+    else:
+        channel_index, present = resolve_montage_channels(raw.ch_names)
+        picks = [channel_index[name] for name in present]
+        values = raw.get_data(picks=picks, start=start, stop=stop) if picks else np.zeros((0, stop - start))
+        by_name = dict(zip(present, values, strict=True))
+        montage, mask = build_bipolar_montage(by_name, expected)
+        data = filter_and_resample(montage, source_rate, config)
+
     expected_out = int(round(duration_seconds * config.sample_rate))
     data = data[:, :expected_out]
     if data.shape[-1] < expected_out:

@@ -14,9 +14,11 @@ from .config import SignalConfig, WINDOW_CACHE_DIR
 from .preprocess import (
     MONTAGE_NAMES,
     build_bipolar_montage,
+    edf_looks_prebipolar,
     filter_and_resample,
     open_raw,
     resolve_montage_channels,
+    resolve_prebipolar_channels,
     robust_scale,
 )
 
@@ -167,12 +169,30 @@ def _process_chunk(
     ratio: float,
     x: np.memmap,
     mask: np.memmap,
+    *,
+    prebipolar: bool = False,
+    channel_mask_const: np.ndarray | None = None,
 ) -> None:
     read_start = max(0, int(read_start))
     read_stop = min(raw.n_times, int(read_stop))
     values = raw.get_data(picks=picks, start=read_start, stop=read_stop)
-    by_name = dict(zip(present, values, strict=True))
-    montage, channel_mask = build_bipolar_montage(by_name, expected_len=read_stop - read_start)
+    if prebipolar:
+        # values already bipolar; arrange into 18-row montage with possible zero rows
+        assert channel_mask_const is not None
+        expected = read_stop - read_start
+        montage = np.zeros((len(MONTAGE_NAMES), expected), dtype=np.float64)
+        filled = 0
+        for i, m in enumerate(channel_mask_const):
+            if m > 0:
+                sig = values[filled]
+                if len(sig) < expected:
+                    sig = np.pad(sig, (0, expected - len(sig)))
+                montage[i] = sig[:expected]
+                filled += 1
+        channel_mask = channel_mask_const
+    else:
+        by_name = dict(zip(present, values, strict=True))
+        montage, channel_mask = build_bipolar_montage(by_name, expected_len=read_stop - read_start)
     processed = filter_and_resample(montage, source_rate, signal_config)
     for row in rows:
         local_start = int(round((row.start_sample - read_start) * ratio))
@@ -207,15 +227,37 @@ def _fill_group(
 ) -> None:
     raw = open_raw(edf_path)
     source_rate = float(raw.info["sfreq"])
-    channel_index, present = resolve_montage_channels(raw.ch_names)
-    if not present:
-        print(
-            f"    ! no montage channels in {edf_path}, writing zero windows",
-            flush=True,
-        )
-        _write_zero_windows(group, samples, x, mask)
-        return
-    picks = [channel_index[name] for name in present]
+    mode = "auto"
+    if "montage_mode" in group.columns:
+        mode = str(group["montage_mode"].iloc[0])
+    looks_pb = edf_looks_prebipolar(list(raw.ch_names))
+    use_prebipolar = looks_pb if mode in {"auto", "prebipolar"} else False
+    if mode == "prebipolar" and not looks_pb:
+        # Some CHB sessions switch to common-reference (e.g. *-CS2); fall back.
+        use_prebipolar = False
+    if use_prebipolar:
+        pb_picks, channel_mask_const = resolve_prebipolar_channels(list(raw.ch_names))
+        present_picks = [p for p in pb_picks if p is not None]
+        if not present_picks:
+            print(f"    ! no prebipolar channels in {edf_path}, writing zero windows", flush=True)
+            _write_zero_windows(group, samples, x, mask)
+            return
+        picks = present_picks
+        present = [f"ch{i}" for i in picks]  # unused labels for prebipolar path
+        prebipolar = True
+    else:
+        channel_index, present = resolve_montage_channels(raw.ch_names)
+        if not present:
+            print(
+                f"    ! no montage channels in {edf_path}, writing zero windows",
+                flush=True,
+            )
+            _write_zero_windows(group, samples, x, mask)
+            return
+        picks = [channel_index[name] for name in present]
+        channel_mask_const = None
+        prebipolar = False
+
     ratio = signal_config.sample_rate / source_rate
     bytes_per_sample = max(len(picks), 1) * 8
 
@@ -234,8 +276,20 @@ def _fill_group(
         stop = max(chunk_stop, row.stop_sample) if chunk_stop is not None else row.stop_sample
         if chunk_rows and (stop - start) * bytes_per_sample > _MAX_CHUNK_BYTES:
             _process_chunk(
-                raw, picks, present, chunk_start, chunk_stop, chunk_rows,
-                source_rate, signal_config, samples, ratio, x, mask,
+                raw,
+                picks,
+                present,
+                chunk_start,
+                chunk_stop,
+                chunk_rows,
+                source_rate,
+                signal_config,
+                samples,
+                ratio,
+                x,
+                mask,
+                prebipolar=prebipolar,
+                channel_mask_const=channel_mask_const,
             )
             chunk_rows, chunk_start, chunk_stop = [row], row.start_sample, row.stop_sample
         else:
@@ -243,8 +297,20 @@ def _fill_group(
             chunk_start, chunk_stop = start, stop
     if chunk_rows:
         _process_chunk(
-            raw, picks, present, chunk_start, chunk_stop, chunk_rows,
-            source_rate, signal_config, samples, ratio, x, mask,
+            raw,
+            picks,
+            present,
+            chunk_start,
+            chunk_stop,
+            chunk_rows,
+            source_rate,
+            signal_config,
+            samples,
+            ratio,
+            x,
+            mask,
+            prebipolar=prebipolar,
+            channel_mask_const=channel_mask_const,
         )
 
 

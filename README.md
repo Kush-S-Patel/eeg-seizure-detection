@@ -35,6 +35,7 @@ Access is credentialed under the BDSP DUA. Official project page / DOI are on [B
 - Metrics chosen for clinical relevance: PR-AUC, PRG-AUC, precision@recall, event FA/24h
 - Honest null: preictal forecasting stayed near chance (failure analysis below)
 - Classical baselines included: bandpower logistic regression and EEGNet CNN
+- Cross-dataset adapters for PhysioNet **CHB-MIT** and **Siena** (interval labels, zero-shot eval)
 
 ### Headline test numbers (held-out patients)
 
@@ -86,6 +87,32 @@ Full-scale path used rolling EC2 download → cache → delete raw EDF; cache ar
 
 ---
 
+## Cross-dataset evaluation (CHB-MIT, Siena)
+
+Neurotech labels are technician **point markers**. CHB-MIT and Siena provide **onset/offset intervals**, so the same 10 s windows are labeled by overlap with annotated seizures (default: ≥25% overlap → positive; ≥5 min away → negative; peri-ictal band dropped).
+
+CHB-MIT EDFs are already bipolar; the preprocessor maps those channels onto the same 18-channel 10–20 montage used for Neurotech (including T7/T8 → T3/T4 aliases).
+
+PhysioNet files are **not** in this repo. Download them yourself, then:
+
+```powershell
+# Window manifests (patient-level splits, no leakage)
+seizure-detector prepare-external --dataset chb-mit --root path\to\chbmit
+seizure-detector prepare-external --dataset siena --root path\to\siena
+
+# Preprocess once, then zero-shot score a Neurotech checkpoint
+seizure-detector cache --windows data/artifacts/chb_mit/windows.parquet --cache-dir data/artifacts/chb_mit/window_cache
+python scripts/zeroshot_per_patient_eval.py outputs/conformer_ft/best.pt `
+  --windows data/artifacts/chb_mit/windows.parquet `
+  --cache-dir data/artifacts/chb_mit/window_cache `
+  --splits data/artifacts/chb_mit/splits.parquet `
+  --output outputs/zeroshot_chb
+```
+
+Same pattern for Siena (`--dataset siena`, `data/artifacts/siena/...`). Raw EDFs and caches stay gitignored.
+
+---
+
 ## Why forecasting failed
 
 I tried preictal forecasting (SOP/SPH windows minutes before estimated onsets). Results stayed near chance (~1.1× prevalence), and a bandpower logistic probe also failed — so this was not merely “need a bigger net.”
@@ -106,6 +133,8 @@ Documenting the null is deliberate: detection ≠ forecasting on this setup.
 |---|---|
 | Neurotech EEG Dataset (BDSP) — [DOI 10.60508/v99k-ek82](https://doi.org/10.60508/v99k-ek82) | Data source (full citation above) |
 | [`bdsp-core/Neurotech-EEG-Wrangling`](https://github.com/bdsp-core/Neurotech-EEG-Wrangling) | Authors' BIDS/de-ID pipeline (not this repo) |
+| [CHB-MIT Scalp EEG](https://physionet.org/content/chbmit/1.0.0/) | Pediatric interval-labeled corpus for zero-shot eval |
+| [Siena Scalp EEG](https://physionet.org/content/siena-scalp-eeg/1.0.0/) | Adult interval-labeled corpus for zero-shot eval |
 | EEGNet; Conformer / attention-EEG papers | Model families |
 | Focal loss; Flach & Kull PRG; SzCORE-style events | Training / metrics |
 | [arXiv:2404.15332](https://arxiv.org/abs/2404.15332) | Clinical-translation metric discipline |
@@ -154,11 +183,12 @@ To reproduce training you need BDSP credentialed access + your own cache build (
 ### Layout
 
 ```text
-src/seizure_detector/   # models, engine, metrics, CLI
-notebooks/              # lightweight demos
-docs/showcase/          # committed metrics + figures (no PHI/EEG)
-docs/FAQ.md             # design FAQ
-scripts/                # ingest helpers, baselines, showcase builder
+src/seizure_detector/            # models, engine, metrics, CLI
+src/seizure_detector/external/   # CHB-MIT / Siena interval adapters
+notebooks/                       # lightweight demos
+docs/showcase/                   # committed metrics + figures (no PHI/EEG)
+docs/FAQ.md                      # design FAQ
+scripts/                         # ingest helpers, baselines, showcase builder
 tests/
 ```
 

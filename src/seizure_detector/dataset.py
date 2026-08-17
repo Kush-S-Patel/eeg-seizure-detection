@@ -71,11 +71,15 @@ class EEGWindowDataset(Dataset):
             data = np.array(x[window_id])
             m = np.array(mask[window_id])
         else:
+            mode = None
+            if hasattr(row, "montage_mode") and row.montage_mode is not None:
+                mode = str(row.montage_mode)
             data, m = extract_window(
                 Path(row.edf_path),
                 float(row.start_seconds),
                 float(row.duration_seconds),
                 self.signal_config,
+                montage_mode=mode,
             )
         rid = str(row.record_id)
         if rid in self._record_median:

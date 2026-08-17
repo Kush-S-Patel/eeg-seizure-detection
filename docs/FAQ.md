@@ -45,5 +45,8 @@ The Conformer + smoothing stack improves 0.38 PR-AUC over bandpower logistic reg
 ### Why was forecasting near chance?
 Scalp EEG, weak point markers, and sparse preictal sampling did not yield a usable patient-independent preictal signal at multi-minute horizons. Handcrafted spectral features also failed near chance, so the result is not explained by architecture alone. Approximate onsets and limited ambulatory context likely contribute. The null is reported intentionally: detection is not forecasting here.
 
+### How do CHB-MIT and Siena labels differ from Neurotech?
+Neurotech uses technician point markers expanded with a ±30 s radius. CHB-MIT and Siena publish seizure start/end times, so windows are labeled by overlap with those intervals. CHB-MIT is already bipolar; channel names are mapped onto the same 18-channel montage. Adapters live in `src/seizure_detector/external/`; see the README cross-dataset section.
+
 ### What are reasonable next steps?
-Expert-adjudicated intervals on a subset; denser preictal windows; patient-specific calibration; FA-budgeted operating points; comparison on TUH / CHB-MIT under the same metric suite.
+Expert-adjudicated intervals on a subset; denser preictal windows; patient-specific calibration; FA-budgeted operating points; TUH under the same metric suite.
