@@ -216,3 +216,14 @@ tests/
 ## Disclaimer
 
 Research/education only. Dataset access requires a BDSP credentialed DUA. Respect HIPAA-oriented terms: no re-identification attempts. Weak workflow labels limit clinical ceiling.
+
+---
+
+## AI / LLM disclosure
+
+AI tools based on large language models (LLMs) were used to assist with this project:
+
+- **Cursor** was used for code generation.
+- **ChatGPT** was used to search for related research literature.
+
+The author is responsible for the code, analysis, and conclusions in this repository. The detection models themselves are trained directly on EEG signals and do not use an LLM to make predictions.
